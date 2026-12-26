@@ -52,6 +52,7 @@ const FLAT: [string, Getter][] = [
   [READING_COLUMNS.pressurePa, (r) => r.pressurePa],
   [READING_COLUMNS.battery, (r) => r.battery],
   [READING_COLUMNS.rssi, (r) => r.rssi],
+  [READING_COLUMNS.deviceRecordedAt, (r) => r.deviceRecordedAt],
 ];
 
 const BAND_COLUMNS = BAND_LABELS.map((b) => `band_${b}`);

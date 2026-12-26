@@ -21,9 +21,19 @@ export const ReadingSchema = z.object({
   recordedAt: z
     .string()
     .describe(
-      "Device clock — when the sound happened. Runs up to ~35 min ahead of real " +
-        "time and jumps backwards on NTP resync. Usable as a chart x-axis; never " +
-        "use it for ordering or sequencing."
+      "When the sound happened, as well as we know it. Usually within seconds. " +
+        "Units on firmware 1.1 (payloadVersion 4) have a drifting clock, so their " +
+        "time is computed from boot time and uptime, and the device's own stamp is " +
+        "kept in deviceRecordedAt. Rows with payloadVersion 4 and a null " +
+        "deviceRecordedAt can still be up to ~35 min off. Use it as a chart " +
+        "x-axis; use receivedAt for ordering."
+    ),
+  deviceRecordedAt: z
+    .string()
+    .nullable()
+    .describe(
+      "The device's own timestamp, present only where recordedAt was corrected. " +
+        "Null means recordedAt is the device's timestamp."
     ),
   receivedAt: z
     .string()
@@ -261,8 +271,8 @@ export const READINGS_QUERY_PARAMETERS = [
     required: false,
     schema: { type: "string", format: "date-time" },
     description:
-      "Return readings with recordedAt >= from (ISO 8601). Filters on the " +
-      "device clock — see the recordedAt caveat. " +
+      "Return readings with recordedAt >= from (ISO 8601). See the " +
+      "recordedAt caveat for older rows. " +
       DATE_RANGE_NOTE,
   },
   {
@@ -280,7 +290,7 @@ export const READINGS_QUERY_PARAMETERS = [
     description:
       "Return readings with receivedAt >= this instant (ISO 8601). Filters on " +
       "the SERVER clock — use this, not `from`, when you need 'everything that " +
-      "has arrived since X', because a device clock can lag its arrival by hours. " +
+      "has arrived since X', because a reading can arrive hours after it was recorded. " +
       DATE_RANGE_NOTE,
   },
   {

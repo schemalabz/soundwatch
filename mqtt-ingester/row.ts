@@ -10,6 +10,8 @@ import { decodeDiagnostics } from "./diagnostics";
 /** One readings row, keyed by Prisma field names (sensorId added by caller). */
 export interface ReadingRow {
   recordedAt: Date;
+  /** The device's own stamp, when clock.ts replaced recordedAt; else null. */
+  deviceRecordedAt: Date | null;
   receivedAt: Date;
   noiseDba: number | null;
   temperature: number | null;
@@ -82,7 +84,8 @@ export function deriveReadingRow(reading: ParsedReading, receivedAt: Date): Read
   const diag = decodeDiagnostics(reading.diagRaw);
 
   return {
-    recordedAt: reading.recordedAt, // device clock (when the sound happened)
+    recordedAt: reading.recordedAt, // device clock; clock.ts corrects it for firmware 1.1
+    deviceRecordedAt: null,
     receivedAt, // server clock (when we persisted it)
     noiseDba: reading.noiseDba,
     temperature: reading.temperature,

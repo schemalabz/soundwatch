@@ -19,6 +19,7 @@ import { FLEET, phaseOffsetS } from "./fleet";
 import { generateReading } from "./model";
 import { isOnline } from "./outages";
 import { buildPayload } from "./payload";
+import { correctTime, UptimeClock } from "../mqtt-ingester/clock";
 import { payloadToRow, type ReadingRow } from "./rowBuilder";
 import { seedFleet } from "./seed";
 
@@ -35,6 +36,7 @@ type SqlType = "text" | "timestamptz" | "float8" | "int4" | "jsonb";
 export const COLUMNS = [
   { col: "sensor_id", field: "sensorId", type: "text" },
   { col: "recorded_at", field: "recordedAt", type: "timestamptz" },
+  { col: "device_recorded_at", field: "deviceRecordedAt", type: "timestamptz" },
   { col: "received_at", field: "receivedAt", type: "timestamptz" },
   { col: "noise_dba", field: "noiseDba", type: "float8" },
   { col: "temperature", field: "temperature", type: "float8" },
@@ -167,6 +169,9 @@ export async function backfill(prisma: PrismaClient): Promise<void> {
     if (firstError) throw firstError;
   };
 
+  // The same 1.1 clock correction the live ingester applies.
+  const clocks = new Map(FLEET.map((s) => [s.deviceId, new UptimeClock()]));
+
   // One pass = top up every sensor to endT, resuming from its newest reading.
   const runPass = async (endT: number, horizonT: number, quiet: boolean): Promise<void> => {
     for (const sensor of FLEET) {
@@ -212,7 +217,7 @@ export async function backfill(prisma: PrismaClient): Promise<void> {
         // drifted device clock, exactly as a live unit would.
         const row = payloadToRow(buildPayload(sim), sim.receivedAt);
         if (!row) throw new Error(`Simulator payload failed to parse for ${sensor.deviceId} at t=${t}`);
-        batch.push({ sensorId, row });
+        batch.push({ sensorId, row: correctTime(clocks.get(sensor.deviceId)!, row) });
         if (batch.length >= BATCH_ROWS) {
           await throttle();
           submit(batch);

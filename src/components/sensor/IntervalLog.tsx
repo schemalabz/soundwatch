@@ -11,7 +11,7 @@ import type { ApiReading } from "@/lib/api/schemas";
 import { levelColor, paletteStops } from "@/lib/dashboard/levels";
 import { fmtDb } from "@/lib/dashboard/format";
 import { cn } from "@/lib/utils";
-import { fmtClock, fmtDuty, fmtLevel, fmtLmax, fmtOptionalDb, isLowCoverage, isSaturated } from "@/lib/sensor/live";
+import { deviceTime, fmtClock, fmtDuty, fmtLevel, fmtLmax, fmtOptionalDb, isLowCoverage, isSaturated } from "@/lib/sensor/live";
 import { sensorStrings as tr } from "@/lib/strings/sensor";
 import { METRICS } from "@/lib/strings/glossary";
 import HelpLabel from "./HelpLabel";
@@ -56,7 +56,7 @@ const LogRow = memo(function LogRow({
   // are aria-hidden so the values aren't read twice).
   const rowLabel = [
     `${tr.log.colTime} ${fmtClock(reading.receivedAt)}`,
-    `${tr.log.deviceTimeLabel} ${fmtClock(reading.recordedAt)}`,
+    `${tr.log.deviceTimeLabel} ${fmtClock(deviceTime(reading))}`,
     `${METRICS.laeq.label} ${laeqText}`,
     `${METRICS.l10.label} ${l10.text}`,
     `${METRICS.l50.label} ${l50.text}`,
@@ -73,7 +73,7 @@ const LogRow = memo(function LogRow({
       onClick={() => onPick(newest ? null : reading.recordedAt)}
       aria-pressed={selected}
       aria-label={rowLabel}
-      title={`${tr.log.deviceTimeLabel} ${fmtClock(reading.recordedAt)}`}
+      title={`${tr.log.deviceTimeLabel} ${fmtClock(deviceTime(reading))}`}
       className={cn(
         GRID,
         "border-b border-border/60 px-[18px] py-[7px] text-left text-[12.5px] tabular-nums transition-colors hover:bg-secondary/60",

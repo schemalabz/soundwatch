@@ -1,10 +1,11 @@
 import mqtt from "mqtt";
 import { PrismaClient } from "@prisma/client";
 import { extractDeviceId, parseSensorPayload } from "./parser";
-import { deriveReadingRow } from "./row";
+import { deriveReadingRow, type ReadingRow } from "./row";
 import { parseFrameLogChunk } from "./framelog";
 import { recordBootIfAny, tailBrokerLog } from "./events";
 import { startAlerts } from "./alerts";
+import { DeviceClocks, usesUptimeClock } from "./clock";
 
 const MQTT_BROKER_URL = process.env.MQTT_BROKER_URL || "mqtt://localhost:1883";
 // Stock SmartCitizen firmware readings topic: device/sck/<token>/readings/raw.
@@ -34,6 +35,19 @@ const INFO_TOPIC_REGEX = /^device\/sck\/([^/]+)\/info$/;
 const BROKER_LOG_PATH = process.env.BROKER_LOG_PATH;
 
 const prisma = new PrismaClient();
+const clocks = new DeviceClocks(prisma);
+
+// One reading at a time per device, in arrival order: the 1.1 clock learns from
+// the sequence of arrivals. Devices do not wait for each other.
+const queues = new Map<string, Promise<void>>();
+function inOrder(deviceId: string, task: () => Promise<void>): Promise<void> {
+  const next = (queues.get(deviceId) ?? Promise.resolve()).then(task);
+  const settled = next.catch(() => {}).finally(() => {
+    if (queues.get(deviceId) === settled) queues.delete(deviceId);
+  });
+  queues.set(deviceId, settled);
+  return next;
+}
 
 async function upsertSensor(deviceId: string): Promise<string> {
   const sensor = await prisma.sensor.upsert({
@@ -60,12 +74,17 @@ async function handleMessage(topic: string, message: Buffer): Promise<void> {
   // All derivation (v2/v3 interval normalization, flavor 1/2 math, diag
   // decode) lives in row.ts, shared with the simulator's bulk backfill.
   const receivedAt = new Date();
-  const row = deriveReadingRow(reading, receivedAt);
+  await inOrder(deviceId, () => storeReading(deviceId, deriveReadingRow(reading, receivedAt)));
+}
 
+async function storeReading(deviceId: string, derived: ReadingRow): Promise<void> {
+  const { receivedAt } = derived;
   try {
     const sensorId = await upsertSensor(deviceId);
+    const row = await clocks.resolve(sensorId, derived);
+    if (!row) return; // a replay of a 1.1 reading we have
 
-    // Replays are exact duplicates by (sensor, recorded_at); the unique
+    // Other replays are exact duplicates by (sensor, recorded_at); the unique
     // constraint rejects them and P2002 is the expected, silent outcome.
     await prisma.reading.create({
       data: { sensorId, ...row, bandsDb: row.bandsDb ?? undefined },
@@ -88,7 +107,8 @@ async function handleMessage(topic: string, message: Buffer): Promise<void> {
     // P2002 = the (sensor_id, recorded_at) unique constraint rejecting a
     // store-and-forward replay — expected and silent, so a burst of replays
     // after an outage cannot bury real ingest failures in error noise.
-    if ((err as { code?: string })?.code === "P2002") return;
+    // Not for 1.1: its replays were caught above, so this would be a lost reading.
+    if ((err as { code?: string })?.code === "P2002" && !usesUptimeClock(derived)) return;
     console.error(`Failed to store reading from ${deviceId}:`, err);
   }
 }

@@ -15,7 +15,7 @@ import type { ApiReading } from "@/lib/api/schemas";
 import { levelColor, paletteStops } from "@/lib/dashboard/levels";
 import { fmtDb } from "@/lib/dashboard/format";
 import { LIVE_TONE_COLOR } from "@/lib/dashboard/liveness";
-import { fmtClock, fmtDuty, fmtLevel, fmtLmax, fmtOptionalDb, isLowCoverage, isSaturated, type FocusNav } from "@/lib/sensor/live";
+import { deviceTime, fmtClock, fmtDuty, fmtLevel, fmtLmax, fmtOptionalDb, isLowCoverage, isSaturated, type FocusNav } from "@/lib/sensor/live";
 import { sensorStrings as tr } from "@/lib/strings/sensor";
 import { GLOSSARY, METRICS, metricLabel, type GlossaryKey } from "@/lib/strings/glossary";
 import HelpLabel from "./HelpLabel";
@@ -177,7 +177,7 @@ export default function IntervalCard({
           )}
         </div>
         <span className="text-[11px] tabular-nums text-muted-foreground">
-          {tr.card.stamps(fmtClock(reading.recordedAt), fmtClock(reading.receivedAt))}
+          {tr.card.stamps(fmtClock(deviceTime(reading)), fmtClock(reading.receivedAt))}
         </span>
       </div>
 

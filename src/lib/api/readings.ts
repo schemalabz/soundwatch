@@ -37,6 +37,7 @@ export function deriveCensoring(histRaw: string | null, payloadVersion: number |
 // surface is defined once, here and in ReadingSchema, not per-route.
 export const READING_SELECT = {
   recordedAt: true,
+  deviceRecordedAt: true,
   receivedAt: true,
   noiseDba: true,
   laeq: true,
@@ -85,6 +86,7 @@ export type ReadingRow = Prisma.ReadingGetPayload<{ select: typeof READING_SELEC
 // against the simulator's write map.
 export const READING_COLUMNS = {
   recordedAt: "recorded_at",
+  deviceRecordedAt: "device_recorded_at",
   receivedAt: "received_at",
   noiseDba: "noise_dba",
   laeq: "laeq",
@@ -137,6 +139,7 @@ export function serializeReading(r: ReadingRow): ApiReading {
   const censoring = deriveCensoring(r.histRaw, r.payloadVersion);
   return {
     recordedAt: r.recordedAt.toISOString(),
+    deviceRecordedAt: r.deviceRecordedAt?.toISOString() ?? null,
     receivedAt: r.receivedAt.toISOString(),
     laeq: r.laeq,
     l10: r.l10,

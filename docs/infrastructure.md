@@ -101,7 +101,7 @@ without touching firmware.
 
 | group | columns |
 |---|---|
-| identity / time | `sensor_id`, `recorded_at` (device clock), `received_at` (server clock — distinguishes replayed backlog from live data) |
+| identity / time | `sensor_id`, `recorded_at` (when the sound happened: the device clock, or boot time + uptime for firmware 1.1), `device_recorded_at` (1.1's own stamp, NULL otherwise), `received_at` (server clock — distinguishes replayed backlog from live data) |
 | raw accumulators | `energy_sum`, `frame_count`, `interval_s`, `max_energy`, `min_energy`, `payload_version` |
 | computed levels | `laeq`, `realized_duty`, `lmax_est`, `lmin_est` |
 | spectrum | `hist_raw`, `bands_raw` (verbatim, for reprocessing) · `l10`, `l50`, `l90` · `bands_db` (21 values) |

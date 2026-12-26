@@ -41,6 +41,7 @@ type Derived = "hist" | "topBinCensored" | "bottomBinCensored";
 /** Columns whose type deliberately changes at the boundary. */
 type Transformed =
   | "recordedAt" // Date -> ISO string
+  | "deviceRecordedAt" // Date -> ISO string
   | "receivedAt" // Date -> ISO string
   | "bandsDb"; // Prisma Json -> (number | null)[]
 /** The column that exists only to produce the Derived fields above. */

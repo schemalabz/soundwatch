@@ -27,21 +27,21 @@ describe("CSV_HEADER", () => {
       "top_bin_censored",
       "bottom_bin_censored",
     ]);
-    for (const name of CSV_HEADER.slice(0, 23)) expect(known.has(name), name).toBe(true);
-    for (const name of CSV_HEADER.slice(23, 44)) expect(name.startsWith("band_")).toBe(true);
-    for (const name of CSV_HEADER.slice(44)) expect(name.startsWith("hist_")).toBe(true);
+    for (const name of CSV_HEADER.slice(0, 24)) expect(known.has(name), name).toBe(true);
+    for (const name of CSV_HEADER.slice(24, 45)) expect(name.startsWith("band_")).toBe(true);
+    for (const name of CSV_HEADER.slice(45)) expect(name.startsWith("hist_")).toBe(true);
   });
 
   it("has the flat fields, then 21 bands, then 30 histogram bins", () => {
-    expect(CSV_HEADER.length).toBe(23 + 21 + 30);
+    expect(CSV_HEADER.length).toBe(24 + 21 + 30);
     expect(CSV_HEADER.slice(0, 4)).toEqual(["recorded_at", "received_at", "laeq", "l10"]);
     // The three verdicts sit beside the percentiles they are about.
     expect(CSV_HEADER.slice(5, 9)).toEqual(["l90", "l10_bound", "l50_bound", "l90_bound"]);
-    expect(CSV_HEADER[23]).toBe("band_low");
-    expect(CSV_HEADER[24]).toBe("band_250");
-    expect(CSV_HEADER[43]).toBe("band_20000");
-    expect(CSV_HEADER[44]).toBe("hist_30");
-    expect(CSV_HEADER[73]).toBe("hist_88");
+    expect(CSV_HEADER[24]).toBe("band_low");
+    expect(CSV_HEADER[25]).toBe("band_250");
+    expect(CSV_HEADER[44]).toBe("band_20000");
+    expect(CSV_HEADER[45]).toBe("hist_30");
+    expect(CSV_HEADER[74]).toBe("hist_88");
   });
 });
 

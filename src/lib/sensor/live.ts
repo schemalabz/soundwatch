@@ -35,9 +35,14 @@ export function trimToWindow(readings: ApiReading[], floorMs: number): ApiReadin
   return readings.filter((r) => r.receivedAt >= floor);
 }
 
+/** The device's own stamp, for what is labelled "device time" on the page. */
+export function deviceTime(r: ApiReading): string {
+  return r.deviceRecordedAt ?? r.recordedAt;
+}
+
 /** Device clock minus server clock, seconds. Positive = device runs ahead. */
 export function clockOffsetS(r: ApiReading): number {
-  return Math.round((Date.parse(r.recordedAt) - Date.parse(r.receivedAt)) / 1000);
+  return Math.round((Date.parse(deviceTime(r)) - Date.parse(r.receivedAt)) / 1000);
 }
 
 /** Median gap between arrivals over the newest 10 rows; the configured interval when there is nothing to measure. */

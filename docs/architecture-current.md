@@ -78,7 +78,7 @@ The device is **integer-only per frame** (fixed-point FFT power path); the only 
 
 | group | columns | populated by |
 |---|---|---|
-| identity/time | `id`, `sensor_id`, `recorded_at` (device clock — when the sound happened), `received_at` (server insert time — distinguishes store-and-forward replays from live data) | ingester |
+| identity/time | `id`, `sensor_id`, `recorded_at` (when the sound happened; `mqtt-ingester/clock.ts` corrects firmware 1.1's drifting clock), `device_recorded_at` (the device's own stamp where it was corrected, else NULL), `received_at` (server insert time — distinguishes store-and-forward replays from live data) | ingester |
 | stock environment | `noise_dba`, `temperature`, `humidity`, `light_lux`, `pressure_pa`, `uv_a/b/c`, `pm1/25/4/10`, `pn_05/10/25/40/100`, `tps`, `battery`, `rssi`, `sd_card` | parsed 1:1 from stock ids — units, cadence and validated ranges in §4.1 |
 | Flavor 1 raw accumulators | `payload_version`, `energy_sum`, `frame_count`, `interval_s`, `max_energy`, `min_energy` | device (verbatim) |
 | Flavor 1 computed | `laeq` = 10·log₁₀(energy_sum/frame_count) + calib offset (placeholder 0), `realized_duty` = frame_count/(86.13·interval_s), `lmax_est`, `lmin_est` | ingester (`flavor1.ts`) |

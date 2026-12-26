@@ -148,6 +148,10 @@ describe("clockOffsetS / observedCadenceS", () => {
   it("reads the device clock offset from one row", () => {
     expect(clockOffsetS(at("2026-09-22T09:29:39Z", "2026-09-22T09:27:54Z"))).toBe(105);
   });
+  it("reads the device's own stamp where recordedAt was corrected", () => {
+    const r = { ...at("2026-09-22T09:27:53Z", "2026-09-22T09:27:54Z"), deviceRecordedAt: "2026-09-22T09:29:39Z" };
+    expect(clockOffsetS(r)).toBe(105);
+  });
   it("takes the median receivedAt gap, and the fallback when there is nothing to measure", () => {
     const rows = [
       at("2026-09-22T09:29:39Z", "2026-09-22T09:27:54Z"),
