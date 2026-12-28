@@ -4,6 +4,7 @@
 // This is exactly what mqtt-ingester/parser.ts parses; payload.test.ts
 // round-trips it through the real parser to prove that.
 
+import { packSparseHist } from "../mqtt-ingester/flavor2";
 import type { SimReading } from "./model";
 
 // The device's MQTT buffer is 512 bytes; a payload that outgrows it would be
@@ -44,9 +45,9 @@ export function buildPayload(r: SimReading): string {
   }
 
   // Flavor 1 accumulators; payload v3 => id 238 carries milliseconds.
-  // 4 = the level-linearity fix is applied (firmware 1.1). Anything below 4
-  // is a lower bound above ~65 device-dB.
-  parts.push(`235:4`);
+  // 4 = firmware 1.1 (level-linearity fix), 5 = firmware 1.2 (sparse histogram).
+  const dense = r.firmware === "1.1";
+  parts.push(`235:${dense ? 4 : 5}`);
   parts.push(`236:${r.energySum}`);
   parts.push(`237:${r.frameCount}`);
   parts.push(`238:${r.intervalMs}`);
@@ -55,7 +56,7 @@ export function buildPayload(r: SimReading): string {
 
   // Flavor 2 + diagnostics (242/243 on every interval, as the fleet sends
   // them — see model.ts; the null guards cover firmware that omits them).
-  parts.push(`241:${r.histCounts.join("-")}`);
+  parts.push(`241:${dense ? r.histCounts.join("-") : packSparseHist(r.histCounts)}`);
   if (r.bandsDb10) parts.push(`242:${r.bandsDb10.join("-")}`);
   if (r.diagString) parts.push(`243:${r.diagString}`);
 

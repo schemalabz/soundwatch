@@ -89,7 +89,7 @@ The device is **integer-only per frame** (fixed-point FFT power path); the only 
 
 **`frame_log_chunks`** — raw per-frame levels pulled off the SD card, stored as received: `(device_id, day, offset)` unique, `data`, `received_at`. One row per 360-byte wire slice; reassembly is `string_agg(data order by offset)` **within one day**. Not part of the public API, and not interval-shaped — see the frame-log section of the measurement contract before using it.
 
-Indexes: `(sensor_id, recorded_at DESC)` for time-of-day queries and `(sensor_id, received_at DESC)` (migration 0017) for every latest-reading probe — **order by `received_at`, never `recorded_at`**, because device clocks drift forward between NTP syncs and snap back at reboot. Levels are **device-dB (uncalibrated)** until Flavor 3 (calibration vs a reference meter) sets the real offset.
+Indexes: `(sensor_id, recorded_at DESC)` for time-of-day queries and `(sensor_id, received_at DESC)` (migration 0017) for every latest-reading probe — **order by `received_at`, never `recorded_at`**, because firmware 1.1's clock falls up to ~36 minutes behind during the day and snaps back at the nightly restart. Levels are **device-dB (uncalibrated)** until Flavor 3 (calibration vs a reference meter) sets the real offset.
 
 ### 4.1 Environmental measurements — units, cadence, validated ranges
 

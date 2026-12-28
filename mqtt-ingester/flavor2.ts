@@ -90,6 +90,34 @@ export function decodeHist(histRaw: string, payloadVersion: number | null): Hist
 }
 
 /**
+ * Pack counts on the v5 grid the way the device does, ported line for line from
+ * SckUrban.cpp::finalize(): trim to the non-empty span, prefix first bin and
+ * width, fall back to 4 dB bins when the string would outgrow 88 chars. The
+ * simulator and the decoder's tests use it.
+ */
+export function packSparseHist(bins: number[]): string {
+  let first = -1;
+  let last = -1;
+  bins.forEach((c, i) => {
+    if (!c) return;
+    if (first < 0) first = i;
+    last = i;
+  });
+  if (first < 0) return "0";
+  let h = "";
+  for (let w = 1; w <= 2; w++) {
+    h = `${first}-${w}`;
+    for (let i = first; i <= last; i += w) {
+      let c = bins[i];
+      if (w === 2 && i + 1 <= last) c += bins[i + 1];
+      h += `-${c}`;
+    }
+    if (h.length <= 88) break;
+  }
+  return h;
+}
+
+/**
  * L10/L50/L90 from the packed histogram, interpolating linearly within a bin.
  * Lx = level exceeded x% of the time = the (100-x)th percentile of frame levels.
  * Returns null when the histogram is empty or malformed.

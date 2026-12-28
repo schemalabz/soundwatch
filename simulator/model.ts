@@ -13,8 +13,8 @@
 //     self-consistently, so the REAL ingester math recovers laeq ≈ target.
 
 import { FRAMES_PER_SEC_REALTIME } from "../mqtt-ingester/flavor1";
-import { HIST_BINS, HIST_BIN_DB, HIST_MIN_DB, BAND_LABELS } from "../mqtt-ingester/flavor2";
-import type { Archetype, FleetSensor } from "./fleet";
+import { HIST_BINS, HIST_BIN_DB, HIST_MIN_DB, HIST_V5_BINS, HIST_V5_MIN_DB, BAND_LABELS } from "../mqtt-ingester/flavor2";
+import type { Archetype, Firmware, FleetSensor } from "./fleet";
 import { rand01, valueNoise } from "./random";
 import { lastOutageEndBefore } from "./outages";
 
@@ -145,7 +145,14 @@ function normCdf(x: number): number {
 // ---------------------------------------------------------------------------
 // The generated reading
 
+/** The level histogram each firmware counts frames into. */
+export const HIST_GRID: Record<Firmware, { minDb: number; bins: number }> = {
+  "1.1": { minDb: HIST_MIN_DB, bins: HIST_BINS },
+  "1.2": { minDb: HIST_V5_MIN_DB, bins: HIST_V5_BINS },
+};
+
 export interface SimReading {
+  firmware: Firmware;
   /** Device clock — drifted, and what travels on the wire as `t:`. */
   recordedAt: Date;
   /** True instant the reading was produced; the server's received_at. */
@@ -159,7 +166,7 @@ export interface SimReading {
   frameCount: number;
   maxEnergy: number;
   minEnergy: number;
-  /** 30 histogram bin counts, sum == frameCount. */
+  /** Counts on the firmware's HIST_GRID, sum == frameCount. */
   histCounts: number[];
   /** 21 band levels as dB*10 ints. Null only for firmware that omits 242. */
   bandsDb10: number[] | null;
@@ -198,33 +205,32 @@ export function calibrationOffsetDb(deviceId: string): number {
   return (rand01(deviceId, "calib", 0) - 0.5) * 1.8;
 }
 
-/**
- * Device clock drift, in seconds. Real clocks run FORWARD ~10 min per 12 h
- * between NTP syncs and snap back at reboot, which is why every ordering
- * query must use received_at. Modelling it keeps that failure reachable: with
- * recorded_at === received_at the simulator can never expose an ordering bug.
- */
 /** ln(10)/20 — the dB gap between the energy mean and the arithmetic mean. */
 const LOG10_OVER_20 = Math.LN10 / 20;
 
-export function clockDriftS(deviceId: string, tSec: number): number {
-  // Drift accumulates since the last NTP SYNC, not since power-on. Syncs
-  // happen every few hours; reboots every few days. Resetting only at reboot
-  // parked every unit at the cap, which is not what a fleet looks like — and
-  // it hid a real bug rather than exposing one, because with every clock
-  // maximally fast NOTHING lands inside a window ending at now.
-  const syncPeriodS = 6 * 3600 + Math.round(rand01(deviceId, "ntp", 0) * 6 * 3600); // 6-12 h
-  const sinceBootS = (() => {
-    const bootPeriodS = Math.round((3 + 7 * rand01(deviceId, "boot", 0)) * 86400);
-    const outageEndT = lastOutageEndBefore(deviceId, tSec);
-    return Math.max(0, tSec - Math.max(tSec - (tSec % bootPeriodS), outageEndT ?? 0));
-  })();
-  // Whichever resync happened more recently wins.
-  const sinceSyncS = Math.min(tSec % syncPeriodS, sinceBootS);
-  // ~10 min per 12 h, with a per-unit rate so they do not drift in lockstep.
-  // Capped at 35 min — the largest drift actually observed in the field.
-  const rate = (600 / 43200) * (0.4 + 1.2 * rand01(deviceId, "drift", 0));
-  return Math.min(35 * 60, Math.round(sinceSyncS * rate));
+/**
+ * When the unit last started. The whole fleet restarts itself at 03:00 UTC every
+ * day, and power coming back after an outage is a start too.
+ */
+export function lastBootS(deviceId: string, tSec: number): number {
+  const restart = 3 * 3600 + Math.round(60 * rand01(deviceId, "boot", 0));
+  const daily = Math.floor((tSec - restart) / 86400) * 86400 + restart;
+  return Math.max(daily, lastOutageEndBefore(deviceId, tSec) ?? 0);
+}
+
+/**
+ * How far the stamp on a reading is behind its arrival, in seconds. Both rules
+ * are what production showed in the week to 2026-12-28:
+ *   1.1  10-20 s after a start, then 35-82 s more for every hour of uptime,
+ *        depending on the unit: 14-33 minutes by the next restart
+ *   1.2  a steady ~3 s
+ * This is why every ordering query must use received_at.
+ */
+export function clockLagS(sensor: Pick<FleetSensor, "deviceId" | "firmware">, tSec: number): number {
+  if (sensor.firmware !== "1.1") return 3;
+  const upHours = (tSec - lastBootS(sensor.deviceId, tSec)) / 3600;
+  const perHour = 35 + 47 * rand01(sensor.deviceId, "drift", 0);
+  return Math.round(10 + 10 * rand01(sensor.deviceId, "sync", 0) + perHour * upHours);
 }
 
 /** The model's headline output: target LAeq (pre-event) at time t. */
@@ -282,20 +288,21 @@ export function generateReading(sensor: FleetSensor, tSec: number, intervalS: nu
   }
   const eventFrames = frameCount - baseFrames;
 
-  const probs: number[] = new Array(HIST_BINS);
-  for (let i = 0; i < HIST_BINS; i++) {
-    const lo = HIST_MIN_DB + i * HIST_BIN_DB;
+  const { minDb: histMinDb, bins: histBins } = HIST_GRID[sensor.firmware];
+  const probs: number[] = new Array(histBins);
+  for (let i = 0; i < histBins; i++) {
+    const lo = histMinDb + i * HIST_BIN_DB;
     const hi = lo + HIST_BIN_DB;
     let p = normCdf((hi - mu) / sigma) - normCdf((lo - mu) / sigma);
     if (i === 0) p += normCdf((lo - mu) / sigma); // clamp the tails into the
-    if (i === HIST_BINS - 1) p += 1 - normCdf((hi - mu) / sigma); // edge bins
+    if (i === histBins - 1) p += 1 - normCdf((hi - mu) / sigma); // edge bins
     probs[i] = p;
   }
   // Integerize to exactly baseFrames (largest-remainder rounding).
-  const counts = new Array<number>(HIST_BINS).fill(0);
+  const counts = new Array<number>(histBins).fill(0);
   let assigned = 0;
   const remainders: { i: number; frac: number }[] = [];
-  for (let i = 0; i < HIST_BINS; i++) {
+  for (let i = 0; i < histBins; i++) {
     const exact = probs[i] * baseFrames;
     counts[i] = Math.floor(exact);
     assigned += counts[i];
@@ -306,7 +313,7 @@ export function generateReading(sensor: FleetSensor, tSec: number, intervalS: nu
     counts[remainders[k].i]++;
   }
   if (event && eventFrames > 0) {
-    const bin = Math.min(HIST_BINS - 1, Math.max(0, Math.floor((event.levelDb - HIST_MIN_DB) / HIST_BIN_DB)));
+    const bin = Math.min(histBins - 1, Math.max(0, Math.floor((event.levelDb - histMinDb) / HIST_BIN_DB)));
     counts[bin] += eventFrames;
   }
 
@@ -323,13 +330,13 @@ export function generateReading(sensor: FleetSensor, tSec: number, intervalS: nu
   energySum = Math.max(1, Math.round(energySum));
   let topBin = -1;
   let bottomBin = -1;
-  for (let i = 0; i < HIST_BINS; i++) {
+  for (let i = 0; i < histBins; i++) {
     if (counts[i] === 0) continue;
     if (bottomBin < 0) bottomBin = i;
     topBin = i;
   }
-  const maxDb = event ? event.levelDb : HIST_MIN_DB + (topBin + 1) * HIST_BIN_DB;
-  const minDb = HIST_MIN_DB + bottomBin * HIST_BIN_DB;
+  const maxDb = event ? event.levelDb : histMinDb + (topBin + 1) * HIST_BIN_DB;
+  const minDb = histMinDb + bottomBin * HIST_BIN_DB;
   const maxEnergy = Math.max(1, Math.round(Math.pow(10, maxDb / 10)));
   const minEnergy = Math.max(1, Math.round(Math.pow(10, minDb / 10)));
 
@@ -345,24 +352,15 @@ export function generateReading(sensor: FleetSensor, tSec: number, intervalS: nu
     return Math.max(1, Math.round(db * 10));
   });
 
-  // --- diagnostics: reboot every 3-10 days, believable counters. A unit
-  // that just recovered from an outage reports uptime since power-back, not
-  // since its scheduled reboot — outages ARE reboots. Every interval carries
-  // 243 too: diagnostics are present on 574,448 of 574,449 payload-v4
-  // production readings. ---
-  const bootPeriodS = Math.round((3 + 7 * rand01(sensor.deviceId, "boot", 0)) * 86400);
-  const scheduledBootT = t - (t % bootPeriodS);
-  const outageEndT = lastOutageEndBefore(sensor.deviceId, t);
-  const uptimeS = t - Math.max(scheduledBootT, outageEndT ?? 0);
-  const freeHeap = 7000 + Math.round(2000 * rand01(sensor.deviceId, "heap", Math.floor(t / bootPeriodS)));
-  const wifiConnects = 1 + Math.floor(uptimeS / 43200);
-  const publishFails = Math.floor(uptimeS / 86400);
-  const captureFails = Math.floor(uptimeS / 7200) % 60;
-  const i2sReinits = Math.floor(uptimeS / 14400);
-  // Release 1.1 (ef1ba3e) — the build the fleet actually runs. Field 12 is
-  // energy_saturations: 0 is what a healthy 1.1 unit reports, and the
-  // contract says to expect it even at 97.7 device-dB.
-  const diagString: string | null = [uptimeS, freeHeap, 64, wifiConnects, publishFails, captureFails, i2sReinits, 0, "1.1", "ef1ba3e", "ef1ba3e", 0].join("-");
+  // --- diagnostics: every interval carries 243 (574,448 of 574,449 payload-v4
+  // production readings). The uptime counter loses ~3 s a day. Capture failures
+  // and I2S reinits climb together, about one per 25 s of uptime. Field 12 is
+  // energy_saturations: a healthy unit reports 0. ---
+  const uptimeS = Math.floor((t - lastBootS(sensor.deviceId, t)) * (1 - 3 / 86400));
+  const freeHeap = 5200 + Math.round(600 * rand01(sensor.deviceId, "heap", Math.floor(t / 86400)));
+  const captureFails = Math.floor(uptimeS / 25);
+  const gitHash = sensor.firmware === "1.1" ? "ef1ba3e" : "a37b4c0";
+  const diagString: string | null = [uptimeS, freeHeap, 64, 1, 0, captureFails, captureFails, 0, sensor.firmware, gitHash, gitHash, 0].join("-");
 
   // --- environment ---
   const day = daylight(lt);
@@ -397,7 +395,8 @@ export function generateReading(sensor: FleetSensor, tSec: number, intervalS: nu
   }
 
   return {
-    recordedAt: new Date((t + clockDriftS(sensor.deviceId, t)) * 1000),
+    firmware: sensor.firmware,
+    recordedAt: new Date((t - clockLagS(sensor, t)) * 1000),
     receivedAt: new Date(t * 1000),
     intervalMs: intervalS * 1000,
     targetLaeq: L,
