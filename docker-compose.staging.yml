@@ -20,7 +20,8 @@
 #      Coolify. Uncredentialed simulated noise levels for real Athens
 #      addresses are exactly the kind of thing that gets screenshotted.
 #
-# Deploy: a second Coolify resource on the same repo and branch, compose file
+# Deploy: a second Coolify resource on branch `main` (production follows the
+# `production` branch, see docs/infrastructure.md), compose file
 # `docker-compose.staging.yml`, domain staging.soundwatch.gr.
 
 x-bounded-logging: &bounded-logging
@@ -120,8 +121,7 @@ services:
     logging: *bounded-logging
     # One-shot: seed the 50-sensor fleet and fill history up to now. Idempotent,
     # so a redeploy only fills the gap since the last run rather than starting
-    # over. ~6.6 GB and several minutes at the default 90 days; drop
-    # SIM_BACKFILL_DAYS if the droplet is tight.
+    # over. A few GB and several minutes at the default 30 days.
     build:
       context: .
       dockerfile: Dockerfile.simulator
@@ -137,7 +137,7 @@ services:
       ]
     environment:
       - DATABASE_URL=postgresql://soundwatch:${POSTGRES_PASSWORD}@postgres:5432/soundwatch
-      - SIM_BACKFILL_DAYS=${SIM_BACKFILL_DAYS:-90}
+      - SIM_BACKFILL_DAYS=${SIM_BACKFILL_DAYS:-30}
       - SIM_BACKFILL_INTERVAL_S=${SIM_BACKFILL_INTERVAL_S:-60}
       - SIM_SEED=${SIM_SEED:-soundwatch}
     depends_on:
@@ -156,7 +156,9 @@ services:
     command: ["npx", "tsx", "simulator/index.ts", "live"]
     environment:
       - SIM_MQTT_URL=mqtt://mosquitto:1883
-      - SIM_INTERVAL_S=${SIM_INTERVAL_S:-5}
+      # One reading a minute, like a real unit. At 5 s the database grew by
+      # ~50 GB in two months and helped fill the droplet's disk.
+      - SIM_INTERVAL_S=${SIM_INTERVAL_S:-60}
       - SIM_SEED=${SIM_SEED:-soundwatch}
     depends_on:
       mosquitto:

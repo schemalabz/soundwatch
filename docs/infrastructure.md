@@ -9,9 +9,9 @@ provisioned and identified).
 
 ## Deployment topology
 
-Everything runs on one DigitalOcean droplet (`188.166.164.198`, 2 vCPU / 2 GB),
-managed by **Coolify**, which deploys `schemalabz/soundwatch` branch `main` via
-docker-compose. Pushing to `main` triggers a rebuild.
+Everything runs on one DigitalOcean droplet (`188.166.164.198`, 4 vCPU / 8 GB),
+managed by **Coolify**, which deploys `schemalabz/soundwatch` via docker-compose:
+branch `main` to staging, branch `production` to soundwatch.gr.
 
 ```mermaid
 flowchart LR
@@ -147,7 +147,19 @@ Direction of travel: physical device (hardware id) / credential (token, rotatabl
 - **Migrations run automatically** — the ingester applies `prisma migrate deploy`
   before starting, so a deploy converges the schema and a fresh volume rebuilds
   from zero.
-- **Deploying = pushing to `main`.** A GitHub webhook triggers Coolify.
+- **Merging to `main` deploys staging; `/release` deploys production.** One
+  GitHub webhook serves both Coolify apps: each app deploys pushes to its own
+  branch, and each must hold the webhook's secret. (Staging had a different one
+  from August to December 2026, so every push was refused and it stayed on old
+  code.) `/release` checks CI, staging, disk and backup, then fast-forwards
+  `production`; `scripts/release-check.sh` runs those checks on their own.
+- **Hotfix:** branch from `production`, open the PR against `production`. The
+  next `/release` stops, rebases `main` onto `production` (keeping its merge
+  commits) and force pushes `main` after asking, so `production` always moves by
+  fast-forward (the same as OpenCouncil).
+- **Staging data is disposable.** 50 simulated sensors, one reading a minute, 30
+  days of history (`SIM_*` in Coolify), about 75 MB a day. To reset it, delete
+  the `…_pgdata-staging` volume and redeploy the staging app.
 - **Devices buffer and replay.** If the broker is unreachable a device stores
   readings to flash and replays on reconnect — so `received_at` can be far later
   than `recorded_at`.
@@ -156,8 +168,8 @@ Direction of travel: physical device (hardware id) / credential (token, rotatabl
   `postgres-*`, so **anything that selects "the postgres container" by name is
   wrong**. Select on the `coolify.resourceName` label. `scripts/prod-sql.sh
   --containers` lists what is there.
-- **Disk: 154 GB, ~60 % used** (checked 2026-09-16). Most of the usage is the
-  backup directory.
+- **Disk: 154 GB, ~30 % used** (checked 2026-12-28). The backup directory is the
+  largest part, at about 20 GB.
 - **Nightly DB backups** — 03:15 UTC via `/etc/cron.d/soundwatch-db-backup`,
   which runs `/root/db-backup.sh` (installed by `scripts/prod-backup.sh
   install`; editing the repo script changes nothing until you re-run `install`).
