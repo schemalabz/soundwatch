@@ -43,10 +43,10 @@ OLD=$(git rev-parse origin/main)
 git branch --list 'backup/main-pre-release-*' --format='%(refname:short)' | xargs -r git branch -D   # the previous release's
 git branch backup/main-pre-release-$(date +%Y%m%d-%H%M%S) $OLD
 DIR=$(mktemp -d)/rebase && git worktree add --detach "$DIR" $OLD
-git -C "$DIR" rebase origin/production
+git -C "$DIR" rebase --rebase-merges origin/production
 ```
 
-The rebase flattens merge commits, so a conflict that was resolved inside one can come back. Check that the result is the same code a merge would give:
+`--rebase-merges` keeps the merge commits but makes them again, so a conflict that was resolved inside one can come back. Check that the result is the same code a merge would give:
 
 ```bash
 NEW=$(git -C "$DIR" rev-parse HEAD)
@@ -133,7 +133,6 @@ Fetch again. If `origin/main` is no longer `$SHA`, tell the user what arrived; r
 
 ```bash
 git push origin $SHA:refs/heads/production   # Coolify deploys on this push
-git tag -a $VERSION $SHA -m "Release $VERSION" && git push origin refs/tags/$VERSION
 ```
 
 If the push is rejected, stop. Production has a commit that main does not: go back to step 1. Never force push `production`.
@@ -148,11 +147,12 @@ A deploy takes several minutes. Repeat until it passes, for up to 20 minutes:
 scripts/release-check.sh after $SHA
 ```
 
-If it does not pass, tell the user straight away and do not publish the release. Readings are safe while the ingester is down for a short time, because the sensors buffer them. To go back, redeploy the previous version from the production app's Deployments page in Coolify, but only if this release had no migration. With a migration, fix forward.
+If it does not pass, tell the user straight away: no tag and no release. Readings are safe while the ingester is down for a short time, because the sensors buffer them. To go back, redeploy the previous version from the production app's Deployments page in Coolify, but only if this release had no migration. With a migration, fix forward.
 
-Once it passes:
+Once it passes, tag that commit and publish:
 
 ```bash
+git tag -a $VERSION $SHA -m "Release $VERSION" && git push origin refs/tags/$VERSION
 gh release create $VERSION --repo schemalabz/soundwatch --verify-tag --title "$VERSION" --notes-file <file>
 ```
 
