@@ -153,9 +153,10 @@ Direction of travel: physical device (hardware id) / credential (token, rotatabl
   from August to December 2026, so every push was refused and it stayed on old
   code.) `/release` checks CI, staging, disk and backup, then fast-forwards
   `production`; `scripts/release-check.sh` runs those checks on their own.
-- **Hotfix:** branch from `production`, open the PR against `production`, then
-  merge `production` back into `main`. The next release refuses to start until
-  that is done.
+- **Hotfix:** branch from `production`, open the PR against `production`. The
+  next `/release` stops, rebases `main` onto `production` and force pushes
+  `main` after asking, so `production` always moves by fast-forward (the same as
+  OpenCouncil).
 - **Staging data is disposable.** 50 simulated sensors, one reading a minute, 30
   days of history (`SIM_*` in Coolify), about 75 MB a day. To reset it, delete
   the `…_pgdata-staging` volume and redeploy the staging app.

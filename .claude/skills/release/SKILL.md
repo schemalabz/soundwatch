@@ -31,8 +31,42 @@ git log --oneline $SHA..origin/production   # hotfixes that main does not have
 ```
 
 - **Both of the first two empty:** nothing to release. Stop.
-- **Hotfixes listed:** stop. Main must contain them first, or the release would undo them. Open a PR that merges `production` into `main`, and start again once it is merged. Never force push either branch.
+- **Hotfixes listed:** stop, and rebase `main` onto `production` as below. Production only ever moves by fast-forward.
 - **The second list is longer than the first:** something reached production without a tag. Tell the user which commits; the notes will cover them.
+
+### Hotfixes: rebase main onto production
+
+Show the user the hotfixes. Work in a throwaway worktree, since `main` may be checked out elsewhere:
+
+```bash
+OLD=$(git rev-parse origin/main)
+git branch --list 'backup/main-pre-release-*' --format='%(refname:short)' | xargs -r git branch -D   # the previous release's
+git branch backup/main-pre-release-$(date +%Y%m%d-%H%M%S) $OLD
+DIR=$(mktemp -d)/rebase && git worktree add --detach "$DIR" $OLD
+git -C "$DIR" rebase origin/production
+```
+
+The rebase flattens merge commits, so a conflict that was resolved inside one can come back. Check that the result is the same code a merge would give:
+
+```bash
+NEW=$(git -C "$DIR" rev-parse HEAD)
+git diff --stat $(git merge-tree --write-tree $OLD origin/production) $NEW   # must be empty
+```
+
+If it is not empty, or the rebase or `merge-tree` hits a conflict, show the user the difference and agree on the result before going on. Then list the open PRs, whose authors will have to rebase:
+
+```bash
+gh pr list --repo schemalabz/soundwatch --base main --json number,title,author
+```
+
+**Ask before the force push, every time.** With `dry-run`, remove the worktree and stop here instead. The lease refuses the push if anyone moved `main` meanwhile:
+
+```bash
+git push --force-with-lease=main:$OLD origin $NEW:refs/heads/main
+git worktree remove "$DIR"
+```
+
+This deploys staging again. Start over from the top with the new `$SHA`. Keep the backup branch until the next release. An open branch moves over with `git rebase --onto origin/main $OLD <branch>`.
 
 ## 2. Is it safe?
 
@@ -49,7 +83,7 @@ git diff --stat origin/production..$SHA -- prisma/migrations scripts/timescale-o
 gh pr list --repo schemalabz/soundwatch --state merged --base main --limit 50 --json number,title,mergeCommit,body
 ```
 
-Of those PRs, take the ones whose merge commit is in `origin/production..$SHA`. Show the user:
+Of those PRs, take the ones whose merge commit is in `origin/production..$SHA`. After a hotfix rebase GitHub still reports the old commits, so use `origin/production..backup/main-pre-release-<timestamp>` for this list. Show the user:
 
 - **Migrations:** what each one does in one line, and whether it rewrites or deletes data. They run on deploy and cannot be rolled back.
 - **Rollup changes** in `timescale-objects.ts`: a changed definition is dropped and rebuilt, and history looks incomplete until it finishes.
@@ -102,7 +136,7 @@ git push origin $SHA:refs/heads/production   # Coolify deploys on this push
 git tag -a $VERSION $SHA -m "Release $VERSION" && git push origin refs/tags/$VERSION
 ```
 
-If the push is rejected, stop. Production has a commit that main does not: go back to step 1. Do not force.
+If the push is rejected, stop. Production has a commit that main does not: go back to step 1. Never force push `production`.
 
 If the permission layer blocks a command, do not work around it. Say what is done, and give the user the remaining commands.
 
