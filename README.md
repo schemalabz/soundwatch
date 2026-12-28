@@ -155,7 +155,7 @@ npx tsc --noEmit
 
 ## Production
 
-Coolify on a DigitalOcean droplet; a push to `main` deploys. Read-only production queries:
+Coolify on a DigitalOcean droplet. A push to `main` deploys **staging** (staging.soundwatch.gr, simulated data). Production (soundwatch.gr) follows the `production` branch, which only the `/release` skill moves. Read-only production queries:
 
 ```sh
 scripts/prod-sql.sh "select count(*) from readings;"

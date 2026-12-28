@@ -1,4 +1,7 @@
-# Deploying the dashboard to production
+# First production deploy of the dashboard (2026-08, historical)
+
+> Kept as the record of that one migration. For today's flow (`main` → staging,
+> `/release` → production) see [`infrastructure.md`](infrastructure.md).
 
 The merge of `merge/main-firmware-1.1` into `main` is not an ordinary deploy. It
 runs migration 0016, which converts `readings` into a hypertable — a table

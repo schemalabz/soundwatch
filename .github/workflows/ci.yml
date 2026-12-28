@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, production]
 
 # Prisma reads env("DATABASE_URL") from schema.prisma. None of these jobs
 # connect to a database (tests have no DB usage; all pages are request-time

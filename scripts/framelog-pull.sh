@@ -36,7 +36,8 @@ NET=x10j4iqsktug7cszqxgu10a8
 
 DAY="$(date -u -d yesterday +%y%m%d)"
 PG="$(docker ps -qf name=postgres-x10 | head -1)"
-ING="$(docker ps -qf name=mqtt-ingester | head -1)"
+# By label: staging runs an mqtt-ingester on this host too.
+ING="$(docker ps -q --filter label=coolify.resourceName=soundwatch --filter name=mqtt-ingester | head -1)"
 if [ -z "$PG" ] || [ -z "$ING" ]; then echo "postgres or ingester container not found" >&2; exit 1; fi
 IMG="$(docker inspect -f '{{.Config.Image}}' "$ING")"
 
