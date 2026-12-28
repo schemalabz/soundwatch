@@ -95,10 +95,13 @@ model PlannedLocation {
 // the only real access pattern (one sensor over time).
 model Reading {
   sensorId    String   @map("sensor_id")
-  // recordedAt: device clock — when the sound actually happened (may be old on a
-  // store-and-forward replay). receivedAt: server insert time — lets us tell a
-  // buffered-backlog replay apart from live data.
+  // recordedAt: when the sound actually happened, as well as we know it (may be
+  // old on a store-and-forward replay). receivedAt: server insert time — lets us
+  // tell a buffered-backlog replay apart from live data. deviceRecordedAt: the
+  // device's own stamp, set only where the ingester corrected recordedAt
+  // (firmware 1.1, see mqtt-ingester/clock.ts).
   recordedAt  DateTime @map("recorded_at") @db.Timestamptz(3)
+  deviceRecordedAt DateTime? @map("device_recorded_at") @db.Timestamptz(3)
   receivedAt  DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
   noiseDba    Float?   @map("noise_dba")
   temperature Float?

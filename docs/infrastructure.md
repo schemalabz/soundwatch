@@ -101,7 +101,7 @@ without touching firmware.
 
 | group | columns |
 |---|---|
-| identity / time | `sensor_id`, `recorded_at` (device clock), `received_at` (server clock — distinguishes replayed backlog from live data) |
+| identity / time | `sensor_id`, `recorded_at` (when the sound happened: the device clock, or boot time + uptime for firmware 1.1), `device_recorded_at` (1.1's own stamp, NULL otherwise), `received_at` (server clock — distinguishes replayed backlog from live data) |
 | raw accumulators | `energy_sum`, `frame_count`, `interval_s`, `max_energy`, `min_energy`, `payload_version` |
 | computed levels | `laeq`, `realized_duty`, `lmax_est`, `lmin_est` |
 | spectrum | `hist_raw`, `bands_raw` (verbatim, for reprocessing) · `l10`, `l50`, `l90` · `bands_db` (21 values) |
@@ -256,6 +256,19 @@ once (idempotent), from inside the ingester container:
 Connections need nothing: the ingester reads the whole broker log when it
 starts. They go back as far as the log does — 2026-09-24; older history was
 lost with the container log before the log file existed.
+
+**After the ingester that times firmware 1.1 by uptime is live** (migration
+0024), correct the 1.1 readings stored before it, once, from inside the
+ingester container. Take a backup and check free disk first:
+
+    npx tsx scripts/correct-history-time.ts            # dry run
+    npx tsx scripts/correct-history-time.ts --apply    # writes, then refreshes both rollups
+
+On a copy of the 2026-11-15 snapshot it moved 1.42 M readings in 7.5 minutes on
+a workstation; the database grew by about 1.1 GB (1.4 GB at the peak) and the
+script used up to 560 MB of memory. It can be stopped and re-run. Until the
+rollups refresh at the end, hourly charts keep their old values. To go back:
+`--undo --received-before <time the ingester was deployed> --apply`.
 
 **Reviewing a production snapshot locally:** restore a dump (above), run
 `scripts/timescale-objects.ts` and the backfill against it, and set

@@ -5,6 +5,7 @@ import type { ReadingRow } from "./readings";
 export function readingRow(overrides: Partial<ReadingRow> = {}): ReadingRow {
   return {
     recordedAt: new Date("2026-08-12T10:00:00Z"),
+    deviceRecordedAt: null,
     receivedAt: new Date("2026-08-12T10:00:05Z"),
     noiseDba: null,
     laeq: 86.99,

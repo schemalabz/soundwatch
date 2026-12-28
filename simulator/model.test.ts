@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { FLEET, phaseOffsetS } from "./fleet";
-import { generateReading, targetLevelDb, localTime, calibrationOffsetDb, clockDriftS } from "./model";
+import { generateReading, targetLevelDb, localTime, calibrationOffsetDb, clockLagS, HIST_GRID } from "./model";
 import { buildPayload } from "./payload";
 import { payloadToRow } from "./rowBuilder";
 import { parseSensorPayload } from "../mqtt-ingester/parser";
-import { HIST_BIN_DB, HIST_MIN_DB } from "../mqtt-ingester/flavor2";
+import { correctTime, UptimeClock } from "../mqtt-ingester/clock";
+import { decodeHist, HIST_BIN_DB } from "../mqtt-ingester/flavor2";
+import { isOnline } from "./outages";
 
 // A fixed reference instant: Tuesday 2026-06-16 (UTC). All tests derive times
 // from this so they never depend on wall-clock now.
@@ -92,8 +94,7 @@ describe("round-trip through the real ingester code", () => {
       expect(row.l50!).toBeGreaterThanOrEqual(row.l90!);
       expect(row.lmaxEst!).toBeGreaterThanOrEqual(row.laeq!);
       expect(row.lminEst!).toBeLessThanOrEqual(row.laeq! + 0.01);
-      expect(row.histRaw!.split("-")).toHaveLength(30);
-      const histSum = row.histRaw!.split("-").reduce((a, b) => a + Number(b), 0);
+      const histSum = decodeHist(row.histRaw!, row.payloadVersion)!.counts.reduce((a, b) => a + b, 0);
       expect(histSum).toBe(row.frameCount);
       // ~33% is the device's compute ceiling (a frame costs ~27.8 ms to cover
       // 11.6 ms of sound), and release 1.1 sustains p50 ~31%.
@@ -105,16 +106,16 @@ describe("round-trip through the real ingester code", () => {
   it("sends bands and diagnostics every interval, both decodable", () => {
     // The fleet sends both every time: on the production dump 242 is present
     // on 574,449/574,449 payload-v4 readings and 243 on 574,448/574,449.
-    for (let k = 0; k < 4; k++) {
-      const r = generateReading(exarchia, TUESDAY_UTC + k * 60, 60);
+    for (let k = 0; k < 4; k++) for (const [sensor, hash] of [[exarchia, "ef1ba3e"], [kifisia, "a37b4c0"]] as const) {
+      const r = generateReading(sensor, TUESDAY_UTC + k * 60, 60);
       expect(r.bandsDb10).toHaveLength(21);
       expect(r.diagString).not.toBeNull();
       const row = payloadToRow(buildPayload(r), r.recordedAt)!;
       expect(row.bandsDb).toHaveLength(21);
       expect(row.deviceUptimeS).not.toBeNull();
-      expect(row.samGitHash).toBe("ef1ba3e");
-      expect(row.soundwatchRelease).toBe("1.1");
-      expect(row.energySaturations).toBe(0); // healthy 1.1 unit
+      expect(row.samGitHash).toBe(hash);
+      expect(row.soundwatchRelease).toBe(sensor.firmware);
+      expect(row.energySaturations).toBe(0); // healthy unit
     }
   });
 
@@ -164,7 +165,7 @@ describe("realism contrasts (what the future filter UI must show)", () => {
   });
 });
 
-describe("firmware 1.1 realism", () => {
+describe("firmware realism", () => {
   it("gives each unit a calibration offset, spanning ~1.8 dB across the fleet", () => {
     const offsets = FLEET.map((s) => calibrationOffsetDb(s.deviceId));
     for (const o of offsets) expect(Math.abs(o)).toBeLessThanOrEqual(0.9);
@@ -176,23 +177,48 @@ describe("firmware 1.1 realism", () => {
     expect(calibrationOffsetDb(FLEET[0].deviceId)).toBe(offsets[0]);
   });
 
-  it("drifts the device clock forward and resets it at reboot", () => {
-    const id = FLEET[0].deviceId;
-    const drifts = Array.from({ length: 400 }, (_, k) => clockDriftS(id, TUESDAY_UTC + k * 3600));
-    for (const d of drifts) {
-      expect(d).toBeGreaterThanOrEqual(0); // never backwards
-      expect(d).toBeLessThan(3 * 3600); // bounded: reboots resync
+  it("falls behind on 1.1 until the daily restart, and stays put on 1.2", () => {
+    const lags = (firmware: string) =>
+      FLEET.filter((s) => s.firmware === firmware).map((s) =>
+        Array.from({ length: 24 * 14 }, (_, k) => clockLagS(s, TUESDAY_UTC + k * 3600))
+      );
+    for (const unit of lags("1.1")) {
+      expect(Math.min(...unit)).toBeGreaterThanOrEqual(10); // never ahead
+      expect(Math.max(...unit)).toBeGreaterThan(13 * 60);
+      expect(Math.max(...unit)).toBeLessThan(34 * 60);
+      // The restart resets it: stamps jump, so ordering must use received_at.
+      expect(unit.filter((lag, i) => i > 0 && lag < unit[i - 1]).length).toBeGreaterThanOrEqual(13);
     }
-    expect(Math.max(...drifts)).toBeGreaterThan(60); // it actually drifts
-    // It must come back down — that reset is what makes recorded_at ordering
-    // manufacture phantom reboots, and why every ordering query uses
-    // received_at.
-    expect(drifts.some((d, i) => i > 0 && d < drifts[i - 1])).toBe(true);
+    for (const unit of lags("1.2")) expect(new Set(unit)).toEqual(new Set([3]));
+  });
+
+  it("runs the real fleet's mix, in every kind of neighborhood", () => {
+    const old = FLEET.filter((s) => s.firmware === "1.1");
+    expect(old).toHaveLength(11); // 9 of 40 in production
+    expect(new Set(old.map((s) => s.archetype)).size).toBe(4);
+  });
+
+  it("the ingester corrects 1.1 and leaves 1.2 alone", () => {
+    const worst: Record<string, number> = { "1.1": 0, "1.2": 0 };
+    for (const sensor of [exarchia, kifisia]) {
+      const clock = new UptimeClock();
+      let seen = 0;
+      for (let t = TUESDAY_UTC; t < TUESDAY_UTC + 2 * DAY; t += 60) {
+        if (!isOnline(sensor.deviceId, t)) continue;
+        const row = payloadToRow(buildPayload(generateReading(sensor, t, 60)), new Date(t * 1000))!;
+        const fixed = correctTime(clock, row);
+        if (sensor.firmware === "1.2") expect(fixed).toBe(row);
+        if (seen++ > 1) worst[sensor.firmware] = Math.max(worst[sensor.firmware], Math.abs(fixed.recordedAt.getTime() / 1000 - t));
+      }
+      expect(seen).toBeGreaterThan(1000);
+    }
+    expect(worst["1.2"]).toBe(3);
+    expect(worst["1.1"]).toBeLessThanOrEqual(20); // the first row after a restart keeps its fresh stamp
   });
 
   it("stamps the device clock on the wire and the true instant as received", () => {
     const r = generateReading(FLEET[0], TUESDAY_UTC + 40 * 3600, 60);
-    expect(r.recordedAt.getTime()).toBeGreaterThanOrEqual(r.receivedAt.getTime());
+    expect(r.recordedAt.getTime()).toBeLessThan(r.receivedAt.getTime());
     // The payload carries the DEVICE's claim, not the server's.
     const parsed = parseSensorPayload(buildPayload(r))!;
     expect(parsed.recordedAt.getTime()).toBe(r.recordedAt.getTime());
@@ -221,11 +247,11 @@ describe("frame histogram agrees with the interval laeq", () => {
   // 2.08 dB more energy than the laeq beside it, for the archetype with the
   // widest sigma. A simulator whose two channels disagree teaches us to trust
   // numbers the fleet would never produce.
-  const midpointLaeq = (counts: number[]): number | null => {
+  const midpointLaeq = (counts: number[], minDb: number): number | null => {
     let energy = 0;
     let n = 0;
     counts.forEach((c, i) => {
-      energy += c * Math.pow(10, (HIST_MIN_DB + i * HIST_BIN_DB + HIST_BIN_DB / 2) / 10);
+      energy += c * Math.pow(10, (minDb + i * HIST_BIN_DB + HIST_BIN_DB / 2) / 10);
       n += c;
     });
     return n > 0 ? 10 * Math.log10(energy / n) : null;
@@ -239,7 +265,7 @@ describe("frame histogram agrees with the interval laeq", () => {
       for (let k = 0; k < 500; k++) {
         const r = generateReading(sensor, 1_786_000_000 + k * 60, 60);
         if (r.energySum <= 0 || r.frameCount <= 0) continue;
-        const fromHist = midpointLaeq(r.histCounts);
+        const fromHist = midpointLaeq(r.histCounts, HIST_GRID[r.firmware].minDb);
         if (fromHist === null) continue;
         sum += fromHist - 10 * Math.log10(r.energySum / r.frameCount);
         n++;

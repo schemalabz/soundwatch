@@ -370,6 +370,28 @@ async function ensureAggregate(prisma: PrismaClient, agg: Aggregate): Promise<vo
   console.log(`[timescale-objects] ok: ${agg.view} definition stamp`);
 }
 
+/**
+ * Re-materialize whatever changed, in both rollups. For scripts that rewrite
+ * history: the refresh policies never look back further than 30 days. The
+ * 15-minute policy can hold the lock, so contention is retried.
+ */
+export async function refreshAggregates(prisma: PrismaClient): Promise<void> {
+  for (const agg of AGGREGATES) {
+    const refresh = agg.statements.find((x) => x.call)!;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await prisma.$executeRawUnsafe(refresh.sql);
+        break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/concurrent refresh/i.test(msg) || attempt >= 10) throw err;
+        await new Promise((r) => setTimeout(r, 5_000 * attempt));
+      }
+    }
+    console.log(`[timescale-objects] refreshed: ${agg.view}`);
+  }
+}
+
 async function main() {
   const prisma = new PrismaClient();
   try {

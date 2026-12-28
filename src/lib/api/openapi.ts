@@ -82,8 +82,8 @@ export function buildOpenApiDocument() {
           summary: "Readings for one sensor",
           description:
             "Newest first by receivedAt (server insert time). `from`/`to` " +
-            "filter on recordedAt — the device clock — which can run up to " +
-            "~35 minutes ahead of real time.",
+            "filter on recordedAt — when the sound happened, which can be " +
+            "hours before it arrived.",
           parameters: [idParam, ...READINGS_QUERY_PARAMETERS],
           responses: {
             "200": {
