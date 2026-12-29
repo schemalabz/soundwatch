@@ -100,7 +100,10 @@ services:
 
   postgres:
     logging: *bounded-logging
-    image: timescale/timescaledb:latest-pg17
+    # Pinned: every deploy recreates this container, so a moving tag upgrades
+    # the database by surprise. Same version in every compose file; to upgrade,
+    # see docs/infrastructure.md.
+    image: timescale/timescaledb:2.29.0-pg17
     # Explicit, not inherited from how the volume happened to be created.
     # See docker-compose.yml for the full story.
     command: postgres -c shared_preload_libraries=timescaledb

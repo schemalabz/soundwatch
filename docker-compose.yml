@@ -57,7 +57,10 @@ services:
 
   postgres:
     # TimescaleDB, drop-in for postgres:17 (same data dir).
-    image: timescale/timescaledb:latest-pg17
+    # Pinned: every deploy recreates this container, so a moving tag upgrades
+    # the database by surprise. Same version in every compose file; to upgrade,
+    # see docs/infrastructure.md.
+    image: timescale/timescaledb:2.29.0-pg17
     # The extension cannot load without a preload entry, and the entry is NOT
     # implied by the image. timescaledb-tune writes it into postgresql.conf at
     # initdb — on FIRST initialization only. Production's pgdata was created
