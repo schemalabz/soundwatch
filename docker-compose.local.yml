@@ -71,7 +71,7 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: timescale/timescaledb:latest-pg17
+    image: timescale/timescaledb:2.29.0-pg17
     # Explicit, not inherited from a freshly-tuned volume. See docker-compose.yml.
     command: postgres -c shared_preload_libraries=timescaledb
     environment:

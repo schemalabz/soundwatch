@@ -157,6 +157,13 @@ Direction of travel: physical device (hardware id) / credential (token, rotatabl
   next `/release` stops, rebases `main` onto `production` (keeping its merge
   commits) and force pushes `main` after asking, so `production` always moves by
   fast-forward (the same as OpenCouncil).
+- **The database version is pinned** (`2.29.0-pg17`, in all four compose files).
+  With `latest-pg17`, a staging deploy on 2026-12-28 pulled 2.32.3 onto this
+  droplet: the next backup test failed, and the next production deploy would
+  have changed the database version unannounced. Upgrade as a change of its own:
+  staging first, then production right after a verified backup, with
+  `ALTER EXTENSION timescaledb UPDATE` as the first command of a new session. A
+  volume cannot go back to an older version.
 - **Staging data is disposable.** 50 simulated sensors, one reading a minute, 30
   days of history (`SIM_*` in Coolify), about 75 MB a day. To reset it, delete
   the `…_pgdata-staging` volume and redeploy the staging app.

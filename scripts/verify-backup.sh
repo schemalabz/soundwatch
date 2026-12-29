@@ -55,9 +55,15 @@ LIVE="${CIDS[0]}"
 [ -n "$DUMP" ] || DUMP="$(ls -1t "$BDIR"/soundwatch-*.dump 2>/dev/null | head -1)"
 [ -n "$DUMP" ] && [ -f "$DUMP" ] || fail "no dump found in $BDIR"
 
-# Match the engine the dump came from; "latest" would drift out from under us.
-IMAGE="$(docker inspect -f "{{.Config.Image}}" "$LIVE")"
-log "verifying $(basename "$DUMP") ($(du -h "$DUMP" | cut -f1)) against $RESOURCE using $IMAGE"
+# Match the engine the dump came from: the exact image the live container runs,
+# by id, and the extension version in the live database. A tag is not enough: on
+# 2026-12-29 a staging deploy had moved latest-pg17 from 2.29.0 to 2.32.3, and a
+# good dump failed to restore.
+IMAGE="$(docker inspect -f "{{.Image}}" "$LIVE")"
+TSVER="$(docker exec "$LIVE" psql -U soundwatch -d soundwatch -tAc \
+  "select extversion from pg_extension where extname = \$\$timescaledb\$\$" 2>/dev/null | tr -d " \r")"
+[ -n "$TSVER" ] || fail "cannot read the live timescaledb version"
+log "verifying $(basename "$DUMP") ($(du -h "$DUMP" | cut -f1)) against $RESOURCE using timescaledb $TSVER, image ${IMAGE:7:12}"
 
 docker run -d --name "$SCRATCH" -e POSTGRES_PASSWORD=verify -e POSTGRES_USER=soundwatch \
   -e POSTGRES_DB=postgres "$IMAGE" \
@@ -74,7 +80,7 @@ docker exec "$SCRATCH" pg_isready -h 127.0.0.1 -U soundwatch -q \
   || fail "scratch postgres never became ready"
 
 docker exec "$SCRATCH" psql -U soundwatch -d postgres -qc "create database restored;" >/dev/null 2>&1
-docker exec "$SCRATCH" psql -U soundwatch -d restored -qc "create extension if not exists timescaledb;" >/dev/null 2>&1
+docker exec "$SCRATCH" psql -U soundwatch -d restored -qc "create extension if not exists timescaledb version \"$TSVER\";" >/dev/null 2>&1
 docker exec "$SCRATCH" psql -U soundwatch -d restored -qtAc "select timescaledb_pre_restore();" >/dev/null 2>>"$LOG" \
   || fail "timescaledb_pre_restore failed (see $LOG)"
 docker cp "$DUMP" "$SCRATCH":/tmp/verify.dump
