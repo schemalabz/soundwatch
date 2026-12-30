@@ -6,6 +6,7 @@ import { parseFrameLogChunk } from "./framelog";
 import { recordBootIfAny, tailBrokerLog } from "./events";
 import { startAlerts } from "./alerts";
 import { DeviceClocks, usesUptimeClock } from "./clock";
+import { confirmAfter, deliveryOptions, isDatabaseDown } from "./delivery";
 
 const MQTT_BROKER_URL = process.env.MQTT_BROKER_URL || "mqtt://localhost:1883";
 // Stock SmartCitizen firmware readings topic: device/sck/<token>/readings/raw.
@@ -37,18 +38,6 @@ const BROKER_LOG_PATH = process.env.BROKER_LOG_PATH;
 const prisma = new PrismaClient();
 const clocks = new DeviceClocks(prisma);
 
-// One reading at a time per device, in arrival order: the 1.1 clock learns from
-// the sequence of arrivals. Devices do not wait for each other.
-const queues = new Map<string, Promise<void>>();
-function inOrder(deviceId: string, task: () => Promise<void>): Promise<void> {
-  const next = (queues.get(deviceId) ?? Promise.resolve()).then(task);
-  const settled = next.catch(() => {}).finally(() => {
-    if (queues.get(deviceId) === settled) queues.delete(deviceId);
-  });
-  queues.set(deviceId, settled);
-  return next;
-}
-
 async function upsertSensor(deviceId: string): Promise<string> {
   const sensor = await prisma.sensor.upsert({
     where: { deviceId },
@@ -58,7 +47,7 @@ async function upsertSensor(deviceId: string): Promise<string> {
   return sensor.id;
 }
 
-async function handleMessage(topic: string, message: Buffer): Promise<void> {
+async function handleMessage(topic: string, message: Buffer, receivedAt: Date): Promise<void> {
   const deviceId = extractDeviceId(topic);
   if (!deviceId) {
     console.warn(`Ignoring message on unexpected topic: ${topic}`);
@@ -73,8 +62,7 @@ async function handleMessage(topic: string, message: Buffer): Promise<void> {
 
   // All derivation (v2/v3 interval normalization, flavor 1/2 math, diag
   // decode) lives in row.ts, shared with the simulator's bulk backfill.
-  const receivedAt = new Date();
-  await inOrder(deviceId, () => storeReading(deviceId, deriveReadingRow(reading, receivedAt)));
+  await storeReading(deviceId, deriveReadingRow(reading, receivedAt));
 }
 
 async function storeReading(deviceId: string, derived: ReadingRow): Promise<void> {
@@ -104,6 +92,7 @@ async function storeReading(deviceId: string, derived: ReadingRow): Promise<void
         : `Stored reading from ${deviceId}: noise=${row.noiseDba} (stock, uncalibrated)`
     );
   } catch (err) {
+    if (isDatabaseDown(err)) throw err; // retried, see delivery.ts
     // P2002 = the (sensor_id, recorded_at) unique constraint rejecting a
     // store-and-forward replay — expected and silent, so a burst of replays
     // after an outage cannot bury real ingest failures in error noise.
@@ -130,7 +119,8 @@ async function handleStatusMessage(topic: string, message: Buffer): Promise<void
     } else if (data.status === "offline") {
       console.log(`Sensor ${deviceId} went offline`);
     }
-  } catch {
+  } catch (err) {
+    if (isDatabaseDown(err)) throw err;
     console.warn(`Failed to parse status message from ${deviceId}`);
   }
 }
@@ -174,7 +164,8 @@ async function handleInventoryMessage(topic: string, message: Buffer): Promise<v
       create: { deviceId, hardwareId },
     });
     console.log(`Identity: ${deviceId} -> hardware ${hardwareId}`);
-  } catch {
+  } catch (err) {
+    if (isDatabaseDown(err)) throw err;
     console.warn("Failed to parse inventory/info message");
   }
 }
@@ -200,39 +191,30 @@ async function handleFrameLogMessage(topic: string, message: Buffer): Promise<vo
   console.log(`framelog: ${deviceId}${chunk.day ? ` [${chunk.day}]` : ""} +${chunk.data.length}B @ ${chunk.offset}`);
 }
 
+function route(topic: string, message: Buffer, receivedAt: Date): Promise<void> {
+  if (topic === INVENTORY_TOPIC || INFO_TOPIC_REGEX.test(topic)) return handleInventoryMessage(topic, message);
+  if (topic.endsWith("/framelog")) return handleFrameLogMessage(topic, message);
+  if (topic.endsWith("/status")) return handleStatusMessage(topic, message);
+  return handleMessage(topic, message, receivedAt);
+}
+
 function main(): void {
   console.log(`Connecting to MQTT broker at ${MQTT_BROKER_URL}...`);
-  const client = mqtt.connect(MQTT_BROKER_URL);
+  const client = mqtt.connect(MQTT_BROKER_URL, deliveryOptions(process.env.DATABASE_URL));
+  confirmAfter(client, route, (err) => {
+    console.error("Database still down, restarting; the broker keeps the unconfirmed readings:", err);
+    process.exit(1);
+  });
 
-  client.on("connect", () => {
-    console.log("Connected to MQTT broker");
-    client.subscribe([READINGS_TOPIC, STATUS_TOPIC, INVENTORY_TOPIC, INFO_TOPIC, FRAMELOG_TOPIC], (err) => {
+  client.on("connect", ({ sessionPresent }) => {
+    console.log(`Connected to MQTT broker (${sessionPresent ? "resuming" : "new"} session)`);
+    client.subscribe([READINGS_TOPIC, STATUS_TOPIC, INVENTORY_TOPIC, INFO_TOPIC, FRAMELOG_TOPIC], { qos: 1 }, (err) => {
       if (err) {
         console.error("Failed to subscribe:", err);
         process.exit(1);
       }
       console.log(`Subscribed to ${READINGS_TOPIC} and ${STATUS_TOPIC}`);
     });
-  });
-
-  client.on("message", (topic, message) => {
-    if (topic === INVENTORY_TOPIC || INFO_TOPIC_REGEX.test(topic)) {
-      handleInventoryMessage(topic, message).catch((err) => {
-        console.error("Unhandled error in inventory handler:", err);
-      });
-    } else if (topic.endsWith("/framelog")) {
-      handleFrameLogMessage(topic, message).catch((err) => {
-        console.error("Unhandled error in framelog handler:", err);
-      });
-    } else if (topic.endsWith("/status")) {
-      handleStatusMessage(topic, message).catch((err) => {
-        console.error("Unhandled error in status handler:", err);
-      });
-    } else {
-      handleMessage(topic, message).catch((err) => {
-        console.error("Unhandled error in message handler:", err);
-      });
-    }
   });
 
   const stopTail = BROKER_LOG_PATH ? tailBrokerLog(prisma, BROKER_LOG_PATH) : () => {};
@@ -248,23 +230,17 @@ function main(): void {
     console.log("MQTT connection closed, reconnecting...");
   });
 
-  process.on("SIGINT", async () => {
+  // Nothing to drain: a reading not yet confirmed is sent again on the next start.
+  const shutDown = async () => {
     console.log("Shutting down...");
     stopTail();
     stopAlerts();
     client.end();
     await prisma.$disconnect();
     process.exit(0);
-  });
-
-  process.on("SIGTERM", async () => {
-    console.log("Shutting down...");
-    stopTail();
-    stopAlerts();
-    client.end();
-    await prisma.$disconnect();
-    process.exit(0);
-  });
+  };
+  process.on("SIGINT", shutDown);
+  process.on("SIGTERM", shutDown);
 }
 
 main();

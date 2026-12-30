@@ -169,6 +169,13 @@ Direction of travel: physical device (hardware id) / credential (token, rotatabl
 - **Staging data is disposable.** 50 simulated sensors, one reading a minute, 30
   days of history (`SIM_*` in Coolify), about 75 MB a day. To reset it, delete
   the `…_pgdata-staging` volume and redeploy the staging app.
+- **The broker keeps readings until they are stored.** The ingester confirms a
+  reading only once it is in the database, so a deploy, a crash or a database
+  outage delays readings instead of losing them (`mqtt-ingester/delivery.ts`,
+  `mosquitto/mosquitto.conf`). The broker knows the ingester by a client id
+  derived from the database password: changing the password starts a new, empty
+  session, so stop the ingester only after its queue is empty. Run one ingester
+  per broker; a second one with the same id disconnects the first.
 - **Devices buffer and replay.** If the broker is unreachable a device stores
   readings to flash and replays on reconnect — so `received_at` can be far later
   than `recorded_at`.
