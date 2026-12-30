@@ -78,4 +78,11 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
+# The proxy sends no traffic until this passes. The long start period covers
+# migrations and rollup changes, which start.sh runs before the server; probing
+# every second meanwhile means no added wait once it is up. node, because the
+# image has neither curl nor wget.
+HEALTHCHECK --interval=10s --timeout=5s --retries=3 --start-period=300s --start-interval=1s \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+
 CMD ["sh", "start.sh"]

@@ -36,8 +36,10 @@ flowchart LR
   U -->|"https"| APP
 ```
 
-**Only two ports are published to the host: `3000` (app) and `1883` (devices).**
-Postgres and listener 1884 are reachable only from inside the compose network.
+**The stack publishes one port to the host: `1883` (devices).** Browsers reach the
+app through Coolify's proxy; the app, Postgres and listener 1884 are reachable
+only over the Docker network. The proxy routes to the app once `/api/health`
+answers (`HEALTHCHECK` in the `Dockerfile`).
 
 ## The two MQTT listeners — and why
 
