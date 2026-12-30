@@ -53,7 +53,10 @@ environment is three Coolify resources, split by how each part can be replaced:
 | `…-ingester` | `Dockerfile.ingester` | Stops, then starts. The broker keeps the readings meanwhile |
 | the stack | compose file: broker, database (and the simulator on staging) | Only when its Watch Paths match. Everything in it stops for about 20 s |
 
-**Staging is split; production is still one compose app** (`docker-compose.yml`).
+Staging's are `staging-soundwatch-web`, `staging-soundwatch-ingester` and
+`staging-soundwatch-app` (the stack); production's are `soundwatch-web`,
+`soundwatch-ingester` and `soundwatch` (the stack). Environment variables live
+on the resource that uses them.
 
 **How the website switches over.** Asked to stop, the old container fails
 `/api/health` but serves for 5 more seconds (`scripts/start.sh`). The proxy asks
@@ -300,7 +303,7 @@ What the admin's Fleet, Unit and Alerts pages read, and where it comes from:
 | Who owns an IP (`ip_info`) | reverse DNS + RIPE RDAP, once per IP | the ingester (`IP_LOOKUP=off` disables) |
 | Incidents | the evaluator, once a minute | the ingester |
 
-Ingester environment (set in `docker-compose.yml`):
+Ingester environment (set on `soundwatch-ingester` in Coolify):
 
 - `BROKER_LOG_PATH=/broker-log/mosquitto.log` — the `mosquitto_log` volume,
   mounted read-only. The file is mode 0600 for the broker's user; the ingester
