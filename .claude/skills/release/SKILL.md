@@ -88,7 +88,8 @@ Of those PRs, take the ones whose merge commit is in `origin/production..$SHA`. 
 - **Migrations:** what each one does in one line, and whether it rewrites or deletes data. They run on deploy and cannot be rolled back.
 - **Rollup changes** in `timescale-objects.ts`: a changed definition is dropped and rebuilt, and history looks incomplete until it finishes.
 - **Broker or `postgres` changes:** the container restarts. Sensors buffer and resend, so readings arrive late but are not lost.
-- **New environment variables** in `docker-compose.yml`: production needs them set in Coolify before the release.
+- **Migrations and the running site:** the previous version keeps serving while the new one migrates. A migration that drops or renames something it still reads breaks the site: stop, and split it over two releases.
+- **New environment variables** the website or the ingester reads: production needs them set in Coolify, on `soundwatch-web` or `soundwatch-ingester`, before the release.
 - **Manual steps** from the PR descriptions ("Before merge", "After the production deploy"). Unticked "before" steps stop the release.
 
 If anything touches existing data, take a fresh backup and copy it off the server before step 5:
@@ -147,7 +148,7 @@ A deploy takes several minutes. Repeat until it passes, for up to 20 minutes:
 scripts/release-check.sh after $SHA
 ```
 
-If it does not pass, tell the user straight away: no tag and no release. Readings are safe while the ingester is down for a short time, because the sensors buffer them. To go back, redeploy the previous version from the production app's Deployments page in Coolify, but only if this release had no migration. With a migration, fix forward.
+If it does not pass, tell the user straight away: no tag and no release. Readings are safe while the ingester is down for a short time, because the broker keeps them. To go back, redeploy the previous version from the Deployments page of `soundwatch-web` and `soundwatch-ingester` in Coolify, but only if this release had no migration. With a migration, fix forward.
 
 Once it passes, tag that commit and publish:
 
