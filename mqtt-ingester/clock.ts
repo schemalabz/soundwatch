@@ -117,7 +117,7 @@ const SEED_ROWS = 3000;
  *  copies can be corrected differently, by at most the drift of one boot. */
 const DUPLICATE_WINDOW_MS = 3600_000;
 
-/** The fleet's 1.1 clocks. Calls for one sensor must not overlap (see index.ts). */
+/** The fleet's 1.1 clocks. Calls must not overlap (see delivery.ts). */
 export class DeviceClocks {
   private clocks = new Map<string, UptimeClock>();
   constructor(private prisma: PrismaClient) {}
