@@ -15,8 +15,8 @@ MIN_FREE_GB="${MIN_FREE_GB:-20}"
 
 MODE="${1:-}"
 case "$MODE" in
-  before) RESOURCE=staging-soundwatch-app; SITE=https://staging.soundwatch.gr ;;
-  after)  RESOURCE=soundwatch; SITE=https://soundwatch.gr ;;
+  before) RESOURCE=staging-soundwatch-app; APPS=staging-soundwatch; SITE=https://staging.soundwatch.gr ;;
+  after)  RESOURCE=soundwatch; APPS=soundwatch; SITE=https://soundwatch.gr ;;
   *) sed -n '2,8p' "$0"; exit 2 ;;
 esac
 SHA="$(git rev-parse --verify "${2:?which commit?}^{commit}")"
@@ -39,13 +39,19 @@ CODE="$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$SITE/api/sensors" || true
 if [ "$CODE" = 200 ]; then ok "$SITE/api/sensors answers 200"; else fail "$SITE/api/sensors answers $CODE"; fi
 
 # Facts come back as key=value lines; the verdicts are made here.
-FACTS="$(ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=15 "root@$HOST" bash -s -- "$RESOURCE" <<'REMOTE'
+FACTS="$(ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=15 "root@$HOST" bash -s -- "$RESOURCE" "$APPS" <<'REMOTE'
 set -uo pipefail
 # By Coolify resource label, never by name: both stacks run a "postgres-*".
 ps_of() { docker ps --filter "label=coolify.resourceName=$1" --format "$2"; }
-for s in app mqtt-ingester; do
-  echo "image_$s=$(ps_of "$1" '{{.Names}} {{.Image}}' | grep "^$s-" | sed 's/.*://' | sort -u | paste -sd, -)"
-done
+# The website and ingester are apps of their own ($2-web, $2-ingester), or, on
+# a stack not split yet, containers of the stack.
+image_of() {
+  local own; own="$(ps_of "$1" '{{.Image}}')"
+  [ -n "$own" ] || own="$(ps_of "$2" '{{.Names}} {{.Image}}' | grep "^$3-")"
+  sed 's/.*://' <<<"$own" | sort -u | paste -sd, -
+}
+echo "image_web=$(image_of "$2-web" "$1" app)"
+echo "image_ingester=$(image_of "$2-ingester" "$1" mqtt-ingester)"
 PG="$(ps_of "$1" '{{.Names}}' | grep '^postgres-')"
 q() { docker exec "$PG" psql -U soundwatch -d soundwatch -tAc "$1" 2>/dev/null; }
 echo "recent=$(q "select count(*) || ' readings from ' || count(distinct sensor_id) || ' sensors' from readings where received_at > now() - interval '5 minutes' and recorded_at > now() - interval '1 day'")"
@@ -57,10 +63,10 @@ REMOTE
 )"
 fact() { sed -n "s/^$1=//p" <<<"$FACTS"; }
 
-for s in app mqtt-ingester; do
+for s in web ingester; do
   V="$(fact "image_$s")"
-  if [ "$V" = "$SHA" ]; then ok "$RESOURCE $s runs ${SHA:0:7}"
-  else fail "$RESOURCE $s runs ${V:-nothing}, not $SHA"; fi
+  if [ "$V" = "$SHA" ]; then ok "$APPS $s runs ${SHA:0:7}"
+  else fail "$APPS $s runs ${V:-nothing}, not $SHA"; fi
 done
 
 RECENT="$(fact recent)"

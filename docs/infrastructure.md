@@ -41,6 +41,37 @@ app through Coolify's proxy; the app, Postgres and listener 1884 are reachable
 only over the Docker network. The proxy routes to the app once `/api/health`
 answers (`HEALTHCHECK` in the `Dockerfile`).
 
+## Zero-downtime deploys
+
+Coolify stops every container of a compose app before it starts the new ones,
+database included (28 to 45 s of downtime per deploy, December 2026). So each
+environment is three Coolify resources, split by how each part can be replaced:
+
+| Resource | What | On a push |
+|---|---|---|
+| `…-web` | `Dockerfile` | Rolling: the new container starts, passes its `HEALTHCHECK`, takes the traffic, then the old one stops |
+| `…-ingester` | `Dockerfile.ingester` | Stops, then starts. The broker keeps the readings meanwhile |
+| the stack | compose file: broker, database (and the simulator on staging) | Only when its Watch Paths match. Everything in it stops for about 20 s |
+
+**Staging is split; production is still one compose app** (`docker-compose.yml`).
+
+Rules that keep this working:
+
+- **The two apps use the stack's own network** as their Coolify destination, so
+  `postgres` and `mosquitto` resolve to their own environment's containers. On a
+  shared network, both environments would answer to those names.
+- **A migration must also work with the previous version of the site**, which
+  still runs while the new container migrates. Add first; remove or rename in a
+  later release.
+- **The web app publishes no host port and keeps its default container name.**
+  Either one makes Coolify stop the old container first, without a warning in
+  the dashboard.
+- **The ingester has "Consistent container name" on**, so two never run at once:
+  they would share an id and keep disconnecting each other.
+
+`scripts/deploy-probe.sh <url>` requests a page twice a second during a deploy
+and reports every failure.
+
 ## The two MQTT listeners — and why
 
 This is the security model, so it is worth understanding rather than copying.
