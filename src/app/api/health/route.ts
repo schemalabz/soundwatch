@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { NextResponse } from "next/server";
 
 // "This container can serve requests", for the Dockerfile HEALTHCHECK. No
@@ -7,5 +8,7 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 
 export function GET() {
+  // Set by start.sh when the container has been asked to stop.
+  if (existsSync("/tmp/draining")) return NextResponse.json({ ok: false, draining: true }, { status: 503 });
   return NextResponse.json({ ok: true });
 }

@@ -55,6 +55,25 @@ environment is three Coolify resources, split by how each part can be replaced:
 
 **Staging is split; production is still one compose app** (`docker-compose.yml`).
 
+**How the website switches over.** Asked to stop, the old container fails
+`/api/health` but serves for 5 more seconds (`scripts/start.sh`). The proxy asks
+`/api/health` every second, so it stops sending requests there before the server
+goes. Without this, a few requests fail on every deploy: the proxy needs about 3
+seconds to notice that a container is gone. The proxy's check is three container
+labels on the `…-web` app (Coolify → the app → Container Labels, with
+"Readonly labels" off):
+
+```
+traefik.http.services.https-0-<app uuid>.loadbalancer.healthcheck.path=/api/health
+traefik.http.services.https-0-<app uuid>.loadbalancer.healthcheck.interval=1s
+traefik.http.services.https-0-<app uuid>.loadbalancer.healthcheck.timeout=5s
+```
+
+With readonly labels off, a domain change in Coolify does not reach the proxy
+until the labels are edited or reset too. Changing labels costs a few seconds of
+503 on the next deploy, because the proxy drops a site that two containers
+describe differently.
+
 Rules that keep this working:
 
 - **The two apps use the stack's own network** as their Coolify destination, so
