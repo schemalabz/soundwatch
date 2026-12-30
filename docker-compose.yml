@@ -3,8 +3,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    ports:
-      - "${APP_PORT:-3000}:3000"
+    # Not `ports`: the proxy reaches the app over the Docker network. A host port
+    # would let anyone skip the proxy and its HTTPS.
+    expose:
+      - "3000"
     environment:
       - DATABASE_URL=postgresql://soundwatch:${POSTGRES_PASSWORD}@postgres:5432/soundwatch
       - MQTT_BROKER_URL=mqtt://mosquitto:1884
